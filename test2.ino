@@ -80,6 +80,10 @@ const int   TURN_SLOW_PWM   = 160;
 const float SLOWDOWN_ANGLE_DEG = 25.0f;
 const float TURN_TOLERANCE_DEG = 2.5f;
 const unsigned long TURN_TIMEOUT_MS = 5000;
+// Calibrated gyro-integrated angle that yields a physical ~90 deg turn on
+// this robot (the raw integral reads low for this gyro axis/mounting).
+// Verify with a square test: four R90 turns must end facing the start
+// direction; nudge this value if not.
 const float TURN_TARGET_DEG = 72.0f;
 const unsigned long MAX_MOVE_MS = 5000UL;
 
@@ -107,6 +111,7 @@ bool isMoving = false;
 unsigned long movementEndTime = 0;
 char currentDirection = 'X';
 int currentSpeedLevel = 2;
+bool turnActive = false;      // non-blocking gyro turn in progress (section 11)
 
 IPAddress lastRemoteIP;
 uint16_t  lastRemotePort = 0;
@@ -136,6 +141,11 @@ void driveWheels(int fl, int fr, int rl, int rr);
 void applyHeadingCorrection() {
   if (!isMoving) return;
 
+  // Straight/strafe only. TODO(hardware): diagonals Q/E/Z/C are NOT
+  // corrected here - a speed differential across the FL+RR (or FR+RL)
+  // pair barely yaws a square wheelbase because those thrust lines pass
+  // near the centre. Correcting yaw mid-diagonal needs a different
+  // actuation strategy tuned on the real robot.
   if (currentDirection != 'W' && currentDirection != 'S' &&
       currentDirection != 'A' && currentDirection != 'D') return;
 
@@ -225,6 +235,7 @@ void driveWheels(int fl, int fr, int rl, int rr) {
 void stopRobot() {
   driveWheels(0, 0, 0, 0);
   isMoving = false;
+  turnActive = false;         // cancel any in-flight turn
   currentDirection = 'X';
   movementEndTime = 0;
   headingError = 0.0f;
@@ -310,38 +321,36 @@ void sendReply(IPAddress remoteIP, uint16_t remotePort, const char* message) {
   udp.endPacket();
 }
 
-void sendReplyLast(const char* message) {
-  if (lastRemotePort == 0) return;
-  sendReply(lastRemoteIP, lastRemotePort, message);
-}
-
-bool checkStopPacket() {
-  int packetSize = udp.parsePacket();
-  if (packetSize <= 0) return false;
-  char buf[32];
-  int len = udp.read(buf, sizeof(buf) - 1);
-  if (len <= 0) return false;
-  buf[len] = '\0';
-  for (int i = 0; buf[i]; i++) buf[i] = toupper(buf[i]);
-  if (buf[0] == 'X') {
-    sendReplyLast("STOPPED");
-    return true;
-  }
-  return false;
-}
 
 // =====================================================
-// 11. TURNING CONTROL
+// 11. TURNING CONTROL (non-blocking state machine)
 // =====================================================
-bool turnByAngle(float targetAngle) {
-  stopRobot();
+// Turns advance from loop() via updateTurn(), so Wi-Fi maintenance, serial
+// logging and UDP packet processing keep running while the robot rotates.
+// The reply (TURN_DONE / ERROR) is sent asynchronously when the turn ends.
+// Obstacle alerts stay disabled while turnActive: the robot would stop at an
+// arbitrary angle the host cannot map back to the grid (same behaviour as
+// the old blocking implementation).
+float turnTargetDeg        = 0.0f;
+float turnAccumDeg         = 0.0f;
+unsigned long turnPrevMicros = 0;
+unsigned long turnStartMs    = 0;
+IPAddress turnRemoteIP;
+uint16_t  turnRemotePort    = 0;
+
+void startTurn(float targetAngle, IPAddress remoteIP, uint16_t remotePort) {
+  stopRobot();                       // clears any previous turn
+  turnTargetDeg   = targetAngle;
+  turnAccumDeg    = 0.0f;
+  turnPrevMicros  = micros();
+  turnStartMs     = millis();
+  turnRemoteIP    = remoteIP;
+  turnRemotePort  = remotePort;
+  turnActive      = true;
+
   Serial.print("Turning toward ");
   Serial.print(targetAngle);
   Serial.println(" deg.");
-
-  float accumulatedAngle = 0.0f;
-  unsigned long startTime    = millis();
-  unsigned long previousTime = micros();
 
   if (targetAngle > 0) {
     driveWheels( TURN_PWM, -TURN_PWM,  TURN_PWM, -TURN_PWM);
@@ -351,42 +360,37 @@ bool turnByAngle(float targetAngle) {
     currentDirection = 'Q';
   }
   isMoving = true;
+}
 
-  while (true) {
-    unsigned long now = micros();
-    float dt = (now - previousTime) / 1000000.0f;
-    previousTime = now;
+void updateTurn() {
+  if (!turnActive) return;
 
-    float gyroRate = readGyroAxisDPS() - gyroBias;
-    accumulatedAngle += gyroRate * dt;
-    float remaining = targetAngle - accumulatedAngle;
+  unsigned long now = micros();
+  float dt = (now - turnPrevMicros) / 1000000.0f;
+  turnPrevMicros = now;
 
-    if (fabs(remaining) <= TURN_TOLERANCE_DEG) {
-      stopRobot();
-      Serial.print("Turn done. Est angle: ");
-      Serial.println(accumulatedAngle, 2);
-      return true;
-    }
+  float gyroRate = readGyroAxisDPS() - gyroBias;
+  turnAccumDeg += gyroRate * dt;
+  float remaining = turnTargetDeg - turnAccumDeg;
 
-    if (fabs(remaining) <= SLOWDOWN_ANGLE_DEG) {
-      int pwm = TURN_SLOW_PWM;
-      if (targetAngle > 0) driveWheels( pwm, -pwm,  pwm, -pwm);
-      else                 driveWheels(-pwm,  pwm, -pwm,  pwm);
-    }
+  if (fabs(remaining) <= TURN_TOLERANCE_DEG) {
+    stopRobot();                     // clears turnActive
+    Serial.print("Turn done. Est angle: ");
+    Serial.println(turnAccumDeg, 2);
+    sendReply(turnRemoteIP, turnRemotePort, "TURN_DONE");
+    return;
+  }
 
-    if (millis() - startTime >= TURN_TIMEOUT_MS) {
-      stopRobot();
-      Serial.println("ERROR: TURN_TIMEOUT");
-      return false;
-    }
+  if (fabs(remaining) <= SLOWDOWN_ANGLE_DEG) {
+    int pwm = TURN_SLOW_PWM;
+    if (turnTargetDeg > 0) driveWheels( pwm, -pwm,  pwm, -pwm);
+    else                   driveWheels(-pwm,  pwm, -pwm,  pwm);
+  }
 
-    if (checkStopPacket()) {
-      stopRobot();
-      Serial.println("Turn interrupted by STOP.");
-      return false;
-    }
-
-    delay(2);
+  if (millis() - turnStartMs >= TURN_TIMEOUT_MS) {
+    stopRobot();
+    Serial.println("ERROR: TURN_TIMEOUT");
+    sendReply(turnRemoteIP, turnRemotePort, "ERROR: TURN_TIMEOUT");
   }
 }
 
@@ -452,14 +456,14 @@ void processCommand(const char* raw, IPAddress remoteIP, uint16_t remotePort) {
     sendReply(remoteIP, remotePort, "STOPPED");
     return;
   }
-  if (strcmp(cmd, "R90") == 0) {
-    bool ok = turnByAngle(TURN_TARGET_DEG);
-    sendReply(remoteIP, remotePort, ok ? "TURN_DONE" : "ERROR: TURN_TIMEOUT");
-    return;
-  }
-  if (strcmp(cmd, "L90") == 0) {
-    bool ok = turnByAngle(-TURN_TARGET_DEG);
-    sendReply(remoteIP, remotePort, ok ? "TURN_DONE" : "ERROR: TURN_TIMEOUT");
+  if (strcmp(cmd, "R90") == 0 || strcmp(cmd, "L90") == 0) {
+    if (turnActive) {
+      sendReply(remoteIP, remotePort, "ERROR: BUSY");
+      return;
+    }
+    // Reply (TURN_DONE / ERROR) is sent later by updateTurn().
+    startTurn(cmd[0] == 'R' ? TURN_TARGET_DEG : -TURN_TARGET_DEG,
+              remoteIP, remotePort);
     return;
   }
 
@@ -483,6 +487,11 @@ void processCommand(const char* raw, IPAddress remoteIP, uint16_t remotePort) {
       }
       unsigned long dur = (unsigned long)duration;
       if (dur > MAX_MOVE_MS) dur = MAX_MOVE_MS;
+
+      if (turnActive) {
+        sendReply(remoteIP, remotePort, "ERROR: BUSY");
+        return;
+      }
 
       // -------- PRE-MOVE OBSTACLE CHECK --------
       // Block forward-facing moves (W/Q/E) if obstacle already in front
@@ -595,9 +604,13 @@ void loop() {
     return;
   }
 
-  if (isMoving && (long)(millis() - movementEndTime) >= 0) {
+  if (isMoving && !turnActive && (long)(millis() - movementEndTime) >= 0) {
     stopRobot();
     Serial.println("MOVEMENT_COMPLETE");
+  }
+
+  if (turnActive) {
+    updateTurn();               // advance the non-blocking gyro turn
   }
 
   if (isMoving) {
@@ -609,8 +622,9 @@ void loop() {
     lastUltraCheck = millis();
     bool blocked = checkObstacle();
 
-    if (blocked && isMoving && !obstacleAlertSent) {
-      // Only alert on forward-facing motion
+    if (blocked && isMoving && !turnActive && !obstacleAlertSent) {
+      // Forward-facing moves only, never mid-turn: an arbitrary stop angle
+      // cannot be mapped back to the grid cell in front of the robot.
       if (currentDirection == 'W' || currentDirection == 'Q' || currentDirection == 'E') {
         obstacleAlertSent = true;
         sendObstacleAlert();
