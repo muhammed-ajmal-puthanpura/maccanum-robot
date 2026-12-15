@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP32 Mecanum Robot — Pin Diagram</title>
+<style>
+  :root {
+    --bg: #12172a; --panel: #1c2440; --edge: #394867;
+    --txt: #e8edf6; --dim: #8a919e;
+    --pwm: #f5a623; --dir: #4a9eff; --us: #2ecc71;
+    --i2c: #b47dff; --pwr: #ff5f56;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--txt); margin: 0;
+    padding: 28px 32px 48px;
+    font-family: "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--dim); font-size: 13px; margin-bottom: 20px; }
+  .sub code { background: #0d1222; padding: 1px 6px; border-radius: 4px; color: #9ecbff; }
+  svg { width: 100%; height: auto; display: block; border: 1px solid var(--edge);
+        border-radius: 12px; background: #0f1424; }
+  h2 { font-size: 16px; margin: 30px 0 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid var(--edge); padding: 7px 10px; text-align: left; }
+  th { background: var(--panel); color: #9ecbff; font-weight: 600; }
+  td { background: #161d33; font-family: Consolas, Menlo, monospace; font-size: 12.5px; }
+  td.note { font-family: inherit; color: #b9c2d4; }
+  ul { font-size: 13.5px; line-height: 1.65; color: #c5cde0; }
+  li strong { color: #ffd479; }
+  .warn { color: #ff8a80; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>ESP32 Mecanum Robot — Pin Diagram</h1>
+<div class="sub">GPIO assignments extracted from <code>test2.ino</code> (sections 2, 2b, 3) · board drawn as the common <b>30-pin DOIT DevKit V1</b> (antenna top, USB bottom) · <b>clone pin order varies — check your silkscreen before wiring</b></div>
+
+<svg viewBox="0 0 1440 950" xmlns="http://www.w3.org/2000/svg" font-family="Consolas, Menlo, monospace">
+  <defs>
+    <style>
+      .pin  { font-size: 12px; fill: #90a4ae; }
+      .pinu { font-size: 12px; fill: #ffffff; font-weight: bold; }
+      .tag  { font-size: 12.5px; font-weight: bold; }
+      .bh   { font-size: 13.5px; fill: #ffffff; font-weight: bold; }
+      .bt   { font-size: 13px; fill: #cfd8e3; }
+      .bs   { font-size: 11.5px; fill: #8a919e; }
+      .lg   { font-size: 13px; fill: #cfd8e3; }
+    </style>
+  </defs>
+
+  <!-- ===== TITLE ===== -->
+  <text x="720" y="34" text-anchor="middle" font-size="19" font-weight="bold" fill="#e8e8e8"
+        font-family="Segoe UI, Arial, sans-serif">ESP32-WROOM-32 · Mecanum Robot Controller</text>
+  <text x="720" y="58" text-anchor="middle" font-size="12.5" fill="#8a919e"
+        font-family="Segoe UI, Arial, sans-serif">left tags = signals on left-side pins · right tags = signals on right-side pins · match by GPIO number</text>
+
+  <!-- ===== BOARD ===== -->
+  <rect x="580" y="110" width="220" height="700" rx="14" fill="#1565c0" stroke="#0d47a1" stroke-width="2"/>
+  <rect x="605" y="125" width="170" height="92" rx="6" fill="#263238" stroke="#455a64"/>
+  <rect x="605" y="125" width="170" height="22" rx="6" fill="#37474f"/>
+  <text x="690" y="141" text-anchor="middle" font-size="9.5" fill="#90a4ae">ANTENNA</text>
+  <text x="690" y="178" text-anchor="middle" font-size="13" fill="#eceff1" font-weight="bold">ESP32-WROOM-32</text>
+  <text x="690" y="197" text-anchor="middle" font-size="10" fill="#78909c">Wi-Fi · UDP :8888</text>
+  <rect x="648" y="762" width="84" height="36" rx="6" fill="#b0bec5" stroke="#78909c"/>
+  <text x="690" y="784" text-anchor="middle" font-size="10" fill="#37474f">micro-USB</text>
+
+  <!-- ===== LEFT COLUMN (30-pin DevKit V1, antenna to USB) ===== -->
+  <!-- y = 245 + 36*i : EN VP VN 34 35 32 33 25 26 27 14 12 13 GND VIN -->
+  <g text-anchor="start">
+    <text class="pin"  x="596" y="249">EN</text>
+    <text class="pin"  x="596" y="285">VP</text>
+    <text class="pin"  x="596" y="321">VN</text>
+    <text class="pin"  x="596" y="357">IO34</text>
+    <text class="pin"  x="596" y="393">IO35</text>
+    <text class="pinu" x="596" y="429">IO32</text>
+    <text class="pinu" x="596" y="465">IO33</text>
+    <text class="pinu" x="596" y="501">IO25</text>
+    <text class="pinu" x="596" y="537">IO26</text>
+    <text class="pinu" x="596" y="573">IO27</text>
+    <text class="pinu" x="596" y="609">IO14</text>
+    <text class="pinu" x="596" y="645">IO12</text>
+    <text class="pinu" x="596" y="681">IO13</text>
+    <text class="pinu" x="596" y="717">GND</text>
+    <text class="pinu" x="596" y="753">VIN</text>
+  </g>
+
+  <!-- ===== RIGHT COLUMN (antenna to USB) ===== -->
+  <!-- 23 22 TX0 RX0 21 19 18 5 17 16 4 2 15 GND 3V3 -->
+  <g text-anchor="end">
+    <text class="pin"  x="784" y="249">IO23</text>
+    <text class="pinu" x="784" y="285">IO22</text>
+    <text class="pin"  x="784" y="321">TX0</text>
+    <text class="pin"  x="784" y="357">RX0</text>
+    <text class="pinu" x="784" y="393">IO21</text>
+    <text class="pinu" x="784" y="429">IO19</text>
+    <text class="pinu" x="784" y="465">IO18</text>
+    <text class="pinu" x="784" y="501">IO5</text>
+    <text class="pinu" x="784" y="537">IO17</text>
+    <text class="pin"  x="784" y="573">IO16</text>
+    <text class="pinu" x="784" y="609">IO4</text>
+    <text class="pinu" x="784" y="645">IO2</text>
+    <text class="pin"  x="784" y="681">IO15</text>
+    <text class="pinu" x="784" y="717">GND</text>
+    <text class="pinu" x="784" y="753">3V3</text>
+  </g>
+
+  <!-- ===== LEFT STUBS + TAGS ===== -->
+  <!-- IO32 PWM_RL -->
+  <circle cx="580" cy="425" r="4.5" fill="#f5a623" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="425" x2="524" y2="425" stroke="#f5a623" stroke-width="2.2"/>
+  <text class="tag" x="518" y="429" text-anchor="end" fill="#f5a623">PWM_RL</text>
+  <!-- IO33 RL_2 -->
+  <circle cx="580" cy="461" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="461" x2="524" y2="461" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="518" y="465" text-anchor="end" fill="#4a9eff">RL_2</text>
+  <!-- IO25 PWM_FL -->
+  <circle cx="580" cy="497" r="4.5" fill="#f5a623" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="497" x2="524" y2="497" stroke="#f5a623" stroke-width="2.2"/>
+  <text class="tag" x="518" y="501" text-anchor="end" fill="#f5a623">PWM_FL</text>
+  <!-- IO26 FL_1 -->
+  <circle cx="580" cy="533" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="533" x2="524" y2="533" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="518" y="537" text-anchor="end" fill="#4a9eff">FL_1</text>
+  <!-- IO27 FL_2 -->
+  <circle cx="580" cy="569" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="569" x2="524" y2="569" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="518" y="573" text-anchor="end" fill="#4a9eff">FL_2</text>
+  <!-- IO14 FR_1 -->
+  <circle cx="580" cy="605" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="605" x2="524" y2="605" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="518" y="609" text-anchor="end" fill="#4a9eff">FR_1</text>
+  <!-- IO12 FR_2 (strapping) -->
+  <circle cx="580" cy="641" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="641" x2="524" y2="641" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="518" y="645" text-anchor="end" fill="#4a9eff">FR_2</text>
+  <text x="518" y="661" text-anchor="end" font-size="10.5" fill="#ff8a80">⚠ strapping pin</text>
+  <!-- IO13 PWM_FR -->
+  <circle cx="580" cy="677" r="4.5" fill="#f5a623" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="677" x2="524" y2="677" stroke="#f5a623" stroke-width="2.2"/>
+  <text class="tag" x="518" y="681" text-anchor="end" fill="#f5a623">PWM_FR</text>
+  <!-- VIN (power, bottom left) -->
+  <circle cx="580" cy="749" r="4.5" fill="#ff5f56" stroke="#fff" stroke-width="1.2"/>
+  <line x1="580" y1="749" x2="524" y2="749" stroke="#ff5f56" stroke-width="2.2"/>
+  <text class="tag" x="518" y="753" text-anchor="end" fill="#ff5f56">VIN</text>
+
+  <!-- ===== RIGHT STUBS + TAGS ===== -->
+  <!-- IO22 SCL -->
+  <circle cx="800" cy="281" r="4.5" fill="#b47dff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="281" x2="856" y2="281" stroke="#b47dff" stroke-width="2.2"/>
+  <text class="tag" x="862" y="285" fill="#b47dff">SCL</text>
+  <!-- IO21 SDA -->
+  <circle cx="800" cy="389" r="4.5" fill="#b47dff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="389" x2="856" y2="389" stroke="#b47dff" stroke-width="2.2"/>
+  <text class="tag" x="862" y="393" fill="#b47dff">SDA</text>
+  <!-- IO19 RL_1 -->
+  <circle cx="800" cy="425" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="425" x2="856" y2="425" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="862" y="429" fill="#4a9eff">RL_1</text>
+  <!-- IO18 RR_2 -->
+  <circle cx="800" cy="461" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="461" x2="856" y2="461" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="862" y="465" fill="#4a9eff">RR_2</text>
+  <!-- IO5 RR_1 -->
+  <circle cx="800" cy="497" r="4.5" fill="#4a9eff" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="497" x2="856" y2="497" stroke="#4a9eff" stroke-width="2.2"/>
+  <text class="tag" x="862" y="501" fill="#4a9eff">RR_1</text>
+  <!-- IO17 PWM_RR -->
+  <circle cx="800" cy="533" r="4.5" fill="#f5a623" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="533" x2="856" y2="533" stroke="#f5a623" stroke-width="2.2"/>
+  <text class="tag" x="862" y="537" fill="#f5a623">PWM_RR</text>
+  <!-- IO4 TRIG -->
+  <circle cx="800" cy="605" r="4.5" fill="#2ecc71" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="605" x2="856" y2="605" stroke="#2ecc71" stroke-width="2.2"/>
+  <text class="tag" x="862" y="609" fill="#2ecc71">TRIG</text>
+  <!-- IO2 ECHO -->
+  <circle cx="800" cy="641" r="4.5" fill="#2ecc71" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="641" x2="856" y2="641" stroke="#2ecc71" stroke-width="2.2"/>
+  <text class="tag" x="862" y="645" fill="#2ecc71">ECHO</text>
+  <!-- GND (bottom right area) -->
+  <circle cx="800" cy="713" r="4.5" fill="#ff5f56" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="713" x2="856" y2="713" stroke="#ff5f56" stroke-width="2.2"/>
+  <text class="tag" x="862" y="717" fill="#ff5f56">GND</text>
+  <!-- 3V3 (bottom right) -->
+  <circle cx="800" cy="749" r="4.5" fill="#ff5f56" stroke="#fff" stroke-width="1.2"/>
+  <line x1="800" y1="749" x2="856" y2="749" stroke="#ff5f56" stroke-width="2.2"/>
+  <text class="tag" x="862" y="753" fill="#ff5f56">3V3</text>
+
+  <!-- bottom power note -->
+  <text x="690" y="838" text-anchor="middle" font-size="11.5" fill="#ff5f56">VIN ≈5V bottom-left · 3V3 bottom-right · GND shared — power per blocks at right/left</text>
+
+  <!-- ===== LEFT BLOCK: DRIVER 1 (FRONT) ===== -->
+  <rect x="30" y="430" width="340" height="200" rx="10" fill="#1c2440" stroke="#394867"/>
+  <rect x="30" y="430" width="340" height="34" rx="10" fill="#0a3d62"/>
+  <rect x="30" y="454" width="340" height="10" fill="#0a3d62"/>
+  <text class="bh" x="46" y="453">MOTOR DRIVER #1 — FRONT (FL + FR)</text>
+  <circle cx="50" cy="488" r="5" fill="#f5a623"/>
+  <text class="bt" x="64" y="493">FL &#160;PWM = IO25</text>
+  <circle cx="196" cy="488" r="5" fill="#4a9eff"/>
+  <text class="bt" x="210" y="493">IN1 = IO26 · IN2 = IO27</text>
+  <circle cx="50" cy="522" r="5" fill="#f5a623"/>
+  <text class="bt" x="64" y="527">FR &#160;PWM = IO13</text>
+  <circle cx="196" cy="522" r="5" fill="#4a9eff"/>
+  <text class="bt" x="210" y="527">IN1 = IO14 · IN2 = IO12</text>
+  <line x1="46" y1="546" x2="354" y2="546" stroke="#394867"/>
+  <text class="bs" x="46" y="567">VM = VIN (≈5V) · VCC = 3V3 · GND = GND</text>
+  <text class="bs" x="46" y="587">STBY not driven by firmware (STBY = &#8722;1)</text>
+  <text class="bs" x="46" y="607">→ tie STBY HIGH on the module</text>
+
+  <!-- ===== LEFT BLOCK: DRIVER 2 (REAR) ===== -->
+  <rect x="30" y="654" width="340" height="200" rx="10" fill="#1c2440" stroke="#394867"/>
+  <rect x="30" y="654" width="340" height="34" rx="10" fill="#0a3d62"/>
+  <rect x="30" y="678" width="340" height="10" fill="#0a3d62"/>
+  <text class="bh" x="46" y="677">MOTOR DRIVER #2 — REAR (RL + RR)</text>
+  <circle cx="50" cy="712" r="5" fill="#f5a623"/>
+  <text class="bt" x="64" y="717">RL &#160;PWM = IO32</text>
+  <circle cx="196" cy="712" r="5" fill="#4a9eff"/>
+  <text class="bt" x="210" y="717">IN1 = IO19 · IN2 = IO33</text>
+  <circle cx="50" cy="746" r="5" fill="#f5a623"/>
+  <text class="bt" x="64" y="751">RR &#160;PWM = IO17</text>
+  <circle cx="196" cy="746" r="5" fill="#4a9eff"/>
+  <text class="bt" x="210" y="751">IN1 = IO5 &#160;· IN2 = IO18</text>
+  <line x1="46" y1="770" x2="354" y2="770" stroke="#394867"/>
+  <text class="bs" x="46" y="791">VM = VIN (≈5V) · VCC = 3V3 · GND = GND</text>
+  <text class="bs" x="46" y="811">STBY tie HIGH · rear pair assumed —</text>
+  <text class="bs" x="46" y="831">swap labels if your wiring differs</text>
+
+  <!-- ===== RIGHT BLOCK: MPU6050 ===== -->
+  <rect x="990" y="278" width="370" height="170" rx="10" fill="#1c2440" stroke="#394867"/>
+  <rect x="990" y="278" width="370" height="34" rx="10" fill="#4a2f7a"/>
+  <rect x="990" y="302" width="370" height="10" fill="#4a2f7a"/>
+  <text class="bh" x="1006" y="301">MPU6050 — GYRO (I2C)</text>
+  <circle cx="1010" cy="336" r="5" fill="#b47dff"/>
+  <text class="bt" x="1024" y="341">SDA → IO21 · SCL → IO22</text>
+  <circle cx="1010" cy="370" r="5" fill="#ff5f56"/>
+  <text class="bt" x="1024" y="375">VCC = 3V3 · GND = GND (not 5V!)</text>
+  <line x1="1006" y1="394" x2="1344" y2="394" stroke="#394867"/>
+  <text class="bs" x="1006" y="415">3V3 keeps I2C pull-ups off the 5V rail</text>
+  <text class="bs" x="1006" y="435">Addr 0x68 · axis Y · hold still at boot cal</text>
+
+  <!-- ===== RIGHT BLOCK: STRAPPING WARNING ===== -->
+  <rect x="990" y="472" width="370" height="150" rx="10" fill="#2a1520" stroke="#ff5f56" stroke-width="1.5"/>
+  <text x="1006" y="499" font-size="13.5" font-weight="bold" fill="#ff8a80"
+        font-family="Segoe UI, Arial, sans-serif">⚠ STRAPPING PINS (boot-time)</text>
+  <text class="bs" x="1006" y="524" fill="#ffcdd2">IO12 (MTDI): must be LOW at boot or no boot.</text>
+  <text class="bs" x="1006" y="544" fill="#ffcdd2">FR_2 sits here — driver must not pull it high.</text>
+  <text class="bs" x="1006" y="564" fill="#ffcdd2">IO5 (RR_1): pulled HIGH at boot → RR twitch OK.</text>
+  <text class="bs" x="1006" y="584" fill="#ffcdd2">IO2 (ECHO): idle-LOW via divider → safe.</text>
+  <text class="bs" x="1006" y="604" fill="#ffcdd2">IO15 unused · GPIO0 = BOOT button (not header).</text>
+
+  <!-- ===== RIGHT BLOCK: HC-SR04 ===== -->
+  <rect x="990" y="640" width="370" height="180" rx="10" fill="#1c2440" stroke="#394867"/>
+  <rect x="990" y="640" width="370" height="34" rx="10" fill="#14532d"/>
+  <rect x="990" y="664" width="370" height="10" fill="#14532d"/>
+  <text class="bh" x="1006" y="663">HC-SR04 — ULTRASONIC</text>
+  <circle cx="1010" cy="698" r="5" fill="#2ecc71"/>
+  <text class="bt" x="1024" y="703">TRIG → IO4 (out) · ECHO → IO2 (in)</text>
+  <circle cx="1010" cy="732" r="5" fill="#ff5f56"/>
+  <text class="bt" x="1024" y="737">VCC = 5V · GND = GND</text>
+  <line x1="1006" y1="756" x2="1344" y2="756" stroke="#394867"/>
+  <text class="bs" x="1006" y="777">ECHO 5V → 1k/2k divider → 3.3V at IO2</text>
+  <text class="bs" x="1006" y="797">5V from USB/VIN only while VIN ≈5V —</text>
+  <text class="bs" x="1006" y="817">never a battery on VIN. 3.3V trig = OK.</text>
+
+  <!-- ===== LEGEND ===== -->
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <rect x="30" y="878" width="1380" height="48" rx="8" fill="#161d33" stroke="#394867"/>
+    <rect x="52" y="895" width="16" height="16" rx="3" fill="#f5a623"/>
+    <text class="lg" x="76" y="908">PWM / speed</text>
+    <rect x="240" y="895" width="16" height="16" rx="3" fill="#4a9eff"/>
+    <text class="lg" x="264" y="908">Direction IN1 / IN2</text>
+    <rect x="470" y="895" width="16" height="16" rx="3" fill="#2ecc71"/>
+    <text class="lg" x="494" y="908">Ultrasonic</text>
+    <rect x="650" y="895" width="16" height="16" rx="3" fill="#b47dff"/>
+    <text class="lg" x="674" y="908">I2C</text>
+    <rect x="770" y="895" width="16" height="16" rx="3" fill="#ff5f56"/>
+    <text class="lg" x="794" y="908">Power (VIN / 3V3 / GND)</text>
+    <rect x="1030" y="895" width="16" height="16" rx="3" fill="#37474f"/>
+    <text class="lg" x="1054" y="908">Unused pin</text>
+    <text class="lg" x="1200" y="908" fill="#8a919e">source: test2.ino §2, §2b, §3</text>
+  </g>
+</svg>
+
+<h2>Wiring table</h2>
+<table>
+  <tr><th>Signal</th><th>GPIO</th><th>Dir</th><th>Connects to</th><th>Notes</th></tr>
+  <tr><td>PWM_FL</td><td>IO25</td><td>OUT</td><td>Driver #1 → FL motor PWM/ENA</td><td class="note">analogWrite speed level 1–5</td></tr>
+  <tr><td>FL_1 / FL_2</td><td>IO26 / IO27</td><td>OUT</td><td>Driver #1 → FL IN1 / IN2</td><td class="note">swap leads if motor runs reversed</td></tr>
+  <tr><td>PWM_FR</td><td>IO13</td><td>OUT</td><td>Driver #1 → FR motor PWM/ENA</td><td class="note"></td></tr>
+  <tr><td>FR_1 / FR_2</td><td>IO14 / IO12</td><td>OUT</td><td>Driver #1 → FR IN1 / IN2</td><td class="note"><span class="warn">IO12 strapping</span> — must be LOW at boot</td></tr>
+  <tr><td>PWM_RL</td><td>IO32</td><td>OUT</td><td>Driver #2 → RL motor PWM/ENA</td><td class="note"></td></tr>
+  <tr><td>RL_1 / RL_2</td><td>IO19 / IO33</td><td>OUT</td><td>Driver #2 → RL IN1 / IN2</td><td class="note"></td></tr>
+  <tr><td>PWM_RR</td><td>IO17</td><td>OUT</td><td>Driver #2 → RR motor PWM/ENA</td><td class="note">IO16/17 = TX2/RX2 (UART2 unused) · PSRAM pins on WROVER — fine on WROOM</td></tr>
+  <tr><td>RR_1 / RR_2</td><td>IO5 / IO18</td><td>OUT</td><td>Driver #2 → RR IN1 / IN2</td><td class="note"><span class="warn">IO5 strapping</span> — pulled HIGH at boot → brief RR twitch is normal</td></tr>
+  <tr><td>TRIG</td><td>IO4</td><td>OUT</td><td>HC-SR04 TRIG</td><td class="note">checked every 50 ms in loop()</td></tr>
+  <tr><td>ECHO</td><td>IO2</td><td>IN</td><td>HC-SR04 ECHO via 1k/2k divider</td><td class="note">5V → 3.3V; IO2 idle LOW = safe strapping level</td></tr>
+  <tr><td>SDA</td><td>IO21</td><td>I2C</td><td>MPU6050 SDA</td><td class="note">Wire.begin(21, 22) — default I2C pins</td></tr>
+  <tr><td>SCL</td><td>IO22</td><td>I2C</td><td>MPU6050 SCL</td><td class="note"></td></tr>
+  <tr><td>3V3</td><td>bottom-right</td><td>PWR</td><td>MPU6050 VCC · driver logic VCC</td><td class="note">board regulator (~600 mA) — sensors only, never motors</td></tr>
+  <tr><td>VIN</td><td>bottom-left</td><td>PWR</td><td>Driver VM · HC-SR04 VCC</td><td class="note">≈4.7–5 V on USB — keep ≤5 V for HC-SR04; battery on VIN exceeds it</td></tr>
+  <tr><td>GND</td><td>GND ×2 (bottom)</td><td>PWR</td><td>Common ground — all modules</td><td class="note">single common GND is mandatory for signal integrity</td></tr>
+</table>
+
+<h2>Wiring notes</h2>
+<ul>
+  <li><strong>Layout shown = 30-pin DOIT DevKit V1</strong> (antenna top, USB bottom). Clone pin order varies — some move 3V3/VIN to the top — and the 38-pin DevKitC / NodeMCU-32S differ entirely. <strong>Verify against your board's silkscreen before wiring.</strong> The GPIO↔signal mapping is identical on all of them.</li>
+  <li><strong>STBY pins:</strong> firmware defines <code>STBY_DRIVER_1/2 = −1</code> — never driven. On TB6612-style modules, tie STBY HIGH or the motors stay disabled.</li>
+  <li><strong>Driver grouping is assumed</strong> (driver #1 = front pair, driver #2 = rear pair). The firmware doesn't encode which chip is which — relabel the blocks if your wiring differs.</li>
+  <li><strong class="warn">IO12 (MTDI)</strong> must be LOW at power-up (flash voltage strap). If the FR_2 driver input floats or pulls it HIGH, the ESP32 may not boot.</li>
+  <li><strong class="warn">IO5</strong> is pulled HIGH at boot with a PWM burst — the RR motor may twitch once at power-up. Harmless; firmware stops it immediately after boot.</li>
+  <li><strong>IN1/IN2 polarity:</strong> if any wheel spins the wrong way for its commanded direction, swap that motor's two IN wires (or the two pin constants in <code>test2.ino</code>).</li>
+  <li><strong>MPU6050 at 3.3V, not 5V:</strong> GY-521 I2C pull-ups track VCC — at 5V they'd idle the bus at 5V, and ESP32 GPIOs are not 5V tolerant.</li>
+  <li><strong>ECHO divider:</strong> HC-SR04 ECHO is 5V; 1k series / 2k to GND gives ≈3.3V at IO2 — matches the code comment on <code>ECHO_PIN</code>. The 3.3V TRIG output is below some datasheets' 3.5V spec but works in practice; if TRIG is flaky, level-shift it.</li>
+  <li><strong>VIN caution:</strong> VIN shares the USB 5V rail (≈4.7–5V while USB-powered). Feeding a battery to VIN puts battery voltage on HC-SR04 — power 5V modules from a regulated 5V instead.</li>
+  <li><strong>Unused pins:</strong> EN, VP/VN (GPIO36/39), IO34/35 (input-only), TX0/RX0 (GPIO1/3, serial debug @115200), IO23, IO16, IO15 — leave unconnected. GPIO0 is on the BOOT button, not the header.</li>
+</ul>
+
+</body>
+</html>
