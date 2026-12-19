@@ -4,10 +4,17 @@ Interactive Dijkstra map planner + Wi-Fi UDP control for the ESP32 mecanum robot
 Animated car icon + visited-cell highlighting.
 Ultrasonic obstacle detection with automatic replanning (pre-move + in-move).
 Low-latency execution: deadline-based waits, lightweight redraw while running.
+Threading model: one background motion worker at a time; every GUI update goes
+through ui_queue and is applied on the main thread by a 50 ms timer, so
+matplotlib/Tk are never touched off-thread. Controls lock while a worker holds
+executing_lock. Strafe demo buttons step the car one cell left/right.
 """
 
 import heapq
 import math
+import os
+import queue
+import re
 import socket
 import threading
 import time
@@ -21,26 +28,22 @@ import matplotlib.patches as mpatches
 from matplotlib.widgets import Button
 
 # ---------------- Network / robot settings ----------------
-ESP32_IP = "192.168.1.10"
-UDP_PORT = 8888
+ESP32_IP = "192.168.137.155"  # robot's IP - shown in window title, status
+UDP_PORT = 8888              # bar and console banner at startup
 GRID_CELL_CM = 20
 ROWS, COLS = 8, 12
 SPEED_LEVEL = 4
 
 # ---------------- Timing (balanced: smooth + accurate) ----------------
-STRAIGHT_MS      = 350      # physical travel time for 1 cell
+STRAIGHT_MS      = 350      # physical travel time for 1 cell (forward)
+STRAFE_MS        = 350      # sideways cell time - tune if the strafe
+                            # overshoots/undershoots; no re-flash needed
 DIAG_MS          = 650      # physical travel time for 1 diagonal
 GAP_AFTER_MOVE_S = 0.10     # was 0.00 - gives motors time to settle
 TURN_SETTLE_S    = 0.20     # was 0.08 - back to original
 SOCK_TIMEOUT_S   = 0.12
 POLL_STEP_S      = 0.03
-TURN_REPLY_TO_S  = 3.0
-
-MOVE_MS = {
-    "W": STRAIGHT_MS, "S": STRAIGHT_MS,
-    "Q": DIAG_MS, "E": DIAG_MS,
-    "Z": DIAG_MS, "C": DIAG_MS,
-}
+TURN_REPLY_TO_S  = 6.0   # must exceed firmware TURN_TIMEOUT_MS (5000 ms) + margin
 
 # ---------------- Theme colours ----------------
 COL_BG           = "#1a1a2e"
@@ -84,11 +87,81 @@ fast_draw = False
 abort_flag     = threading.Event()
 executing_lock = threading.Lock()
 
+# GUI updates from background workers go through this queue; the main thread
+# drains it on a matplotlib timer (ui_process_events). Never draw off-thread.
+ui_queue = queue.Queue()
+
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.settimeout(SOCK_TIMEOUT_S)
 
+# Startup banner: shows WHICH file is running and WHERE it points, so a
+# stale copy elsewhere can never be mistaken for the current one.
+print("=" * 62)
+print(f"  Mecanum planner : {os.path.abspath(__file__)}")
+_default_note = ("   <-- STILL THE DEFAULT!"
+                 if ESP32_IP == "192.168.1.10" else "")
+print(f"  Robot target    : {ESP32_IP}:{UDP_PORT}{_default_note}")
+
+# Best-effort reachability check: firmware answers "PING" with "PONG".
+try:
+    sock.sendto(b"PING", (ESP32_IP, UDP_PORT))
+    _ping_reply, _ = sock.recvfrom(64)
+    _robot_online = "PONG" in _ping_reply.decode(errors="replace")
+except (socket.timeout, OSError):
+    _robot_online = False
+print(f"  Robot ping      : "
+      f"{'PONG - online' if _robot_online else 'no reply (robot off or wrong IP)'}")
+print("=" * 62)
+
 _tk_root = tk.Tk()
 _tk_root.withdraw()
+
+# Single-instance guard: two planner windows would send conflicting commands
+# to the same robot. A localhost TCP lock is released automatically by the OS
+# if a process dies, so there is no stale-lock cleanup.
+_instance_lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+try:
+    _instance_lock.bind(("127.0.0.1", 47289))
+    _instance_lock.listen(1)
+except OSError:
+    print("Another Mecanum Planner instance holds lock port 47289 - exiting.")
+    messagebox.showwarning(
+        "Already running",
+        "Another Mecanum Planner window is already open.\n\n"
+        "Two instances send conflicting commands to the robot.\n"
+        "Close the other window first. If no other window is\n"
+        "visible, an old process may still be running - check\n"
+        "Task Manager / Activity Monitor, or run: pkill -f test2.py")
+    raise SystemExit(0)
+
+# Detect duplicate ESP32_IP assignments: if the new IP was added as an extra
+# line ABOVE the original, the original line later in the file silently wins.
+try:
+    with open(__file__, encoding="utf-8") as _src:
+        _ip_lines = [i + 1 for i, _ln in enumerate(_src)
+                     if re.match(r"\s*ESP32_IP\s*=(?!=)", _ln)]
+    if len(_ip_lines) > 1:
+        messagebox.showwarning(
+            "Duplicate ESP32_IP",
+            "This file assigns ESP32_IP more than once:\n"
+            f"    lines {_ip_lines}\n\n"
+            "The LAST assignment wins - your earlier edit is ignored.\n"
+            "Edit the last line shown above (or delete the extras),\n"
+            "save the file, then run it again.")
+except OSError:
+    pass
+
+# Safety: intercept the classic mistake of running a copy whose ESP32_IP is
+# still the shipped default - motion commands would go to the wrong machine.
+if ESP32_IP == "192.168.1.10":
+    if not messagebox.askyesno(
+            "Check robot IP",
+            "ESP32_IP in the file you just ran is still the default:\n\n"
+            f"    {os.path.abspath(__file__)}\n\n"
+            "Edit ESP32_IP (near the top) OF THIS EXACT FILE, save it,\n"
+            "then run it again - or download the latest test2.py.\n\n"
+            "Continue with 192.168.1.10 anyway?"):
+        raise SystemExit(0)
 
 # ---------------- Direction / heading ----------------
 HEADING_TO_DELTA = {
@@ -191,14 +264,6 @@ def expand_commands(raw_commands, start_heading=0):
     return expanded, heading
 
 
-# ---------------- Safe canvas flush ----------------
-def safe_flush():
-    try:
-        fig.canvas.flush_events()
-    except Exception:
-        pass
-
-
 # ---------------- UDP ----------------
 def udp_send(data, want_reply=True):
     """Send a command. Returns the reply string, or None on timeout."""
@@ -229,7 +294,8 @@ def udp_wait_reply(keyword, timeout=TURN_REPLY_TO_S):
             reply, _ = sock.recvfrom(128)
             r = reply.decode(errors="replace")
             print(f"  ESP32: {r}")
-            if keyword in r or "OBSTACLE" in r:
+            if keyword in r or "OBSTACLE" in r or "ERROR" in r \
+                    or "STOPPED" in r:
                 return r
         except socket.timeout:
             continue
@@ -309,6 +375,11 @@ def draw_car_icon(ax_obj, row, col, heading_deg):
 # ---------------- Figure setup ----------------
 fig, ax = plt.subplots(figsize=(12, 7))
 fig.patch.set_facecolor(COL_BG)
+try:   # persistent reminder of which robot this window talks to
+    fig.canvas.manager.set_window_title(
+        f"Mecanum Planner  -  robot {ESP32_IP}:{UDP_PORT}")
+except Exception:
+    pass
 plt.subplots_adjust(bottom=0.20)
 
 status_ax = fig.add_axes([0.05, 0.13, 0.90, 0.04])
@@ -317,7 +388,10 @@ status_ax.set_xticks([]); status_ax.set_yticks([])
 for sp in status_ax.spines.values():
     sp.set_visible(False)
 status_text = status_ax.text(
-    0.5, 0.5, "Ready  -  click cells to toggle obstacles",
+    0.5, 0.5,
+    f"Ready  -  robot {ESP32_IP}:{UDP_PORT} "
+    f"({'PONG - online' if _robot_online else 'no reply yet'})"
+    f"  -  click cells to toggle obstacles",
     transform=status_ax.transAxes, ha="center", va="center",
     fontsize=10, color=COL_STATUS, fontstyle="italic", fontfamily="monospace")
 
@@ -427,6 +501,25 @@ def redraw():
     fig.canvas.draw_idle()
 
 
+# ---------------- UI event queue (any thread -> main thread) ----------------
+def ui_post(event, *payload):
+    """Queue a GUI update from a background thread; drained by ui_process_events."""
+    ui_queue.put((event, payload))
+
+
+def ui_process_events():
+    """Main-thread timer callback: apply every pending GUI update in order."""
+    while True:
+        try:
+            event, payload = ui_queue.get_nowait()
+        except queue.Empty:
+            return
+        if event == "status":
+            set_status(payload[0], payload[1] if len(payload) > 1 else COL_STATUS)
+        elif event == "redraw":
+            redraw()
+
+
 # ---------------- Animation + obstacle polling ----------------
 def animated_wait(deadline, to_r, to_c, hdg):
     """
@@ -441,8 +534,7 @@ def animated_wait(deadline, to_r, to_c, hdg):
     car_heading = hdg
     car_pos = (to_r, to_c)
     visited.add((to_r, to_c))
-    redraw()
-    safe_flush()
+    ui_post("redraw")
 
     while time.monotonic() < deadline:
         if abort_flag.is_set():
@@ -467,6 +559,9 @@ def cell_from_event(event):
 
 def on_click(event):
     global START, GOAL, path, commands, car_pos
+    if executing_lock.locked():
+        set_status("[BUSY] Robot running - grid editing locked", COL_GOAL)
+        return
     cell = cell_from_event(event)
     if cell is None:
         return
@@ -495,6 +590,9 @@ def on_click(event):
 
 def set_mode(new_mode):
     global mode
+    if executing_lock.locked():
+        set_status("[BUSY] Robot running - mode locked", COL_GOAL)
+        return
     mode = new_mode
     labels = {"obstacle": "Click cells to toggle walls",
               "start":    "Click a free cell to set START",
@@ -505,6 +603,9 @@ def set_mode(new_mode):
 
 def find_path(event=None):
     global path, commands, car_pos
+    if executing_lock.locked():
+        set_status("[BUSY] Robot running - plan again after it finishes", COL_GOAL)
+        return
     if is_blocked(*START) or is_blocked(*GOAL):
         messagebox.showerror("Invalid map", "Start and goal must be on free cells.")
         return
@@ -582,9 +683,9 @@ def _execute_worker(raw_cmds):
         """Mark obstacle in front and replan. Returns new tuple or None."""
         obs_cell = get_obstacle_cell(current_cell, hdg)
         mark_obstacle(obs_cell)
-        set_status(f"[!] Obstacle at {obs_cell} - replanning...", COL_NEW_OBS)
-        redraw()
-        safe_flush()
+        ui_post("status", f"[!] Obstacle at {obs_cell} - replanning...",
+                COL_NEW_OBS)
+        ui_post("redraw")
         udp_drain()
         return replan_from(current_cell, hdg)
 
@@ -592,9 +693,8 @@ def _execute_worker(raw_cmds):
         car_pos = (current_path[0][0], current_path[0][1])
         car_heading = 0
         visited.add(current_path[0])
-        set_status(f">> Starting - {len(expanded)} steps", COL_GOAL)
-        redraw()
-        safe_flush()
+        ui_post("status", f">> Starting - {len(expanded)} steps", COL_GOAL)
+        ui_post("redraw")
         udp_drain()
 
         cmd_idx = 0
@@ -604,7 +704,8 @@ def _execute_worker(raw_cmds):
                 break
 
             command = expanded[cmd_idx]
-            set_status(
+            ui_post(
+                "status",
                 f">> {cmd_idx+1}/{len(expanded)}: {command}  "
                 f"({current_path[path_idx][0]},{current_path[path_idx][1]})  "
                 f"hdg {heading} deg", COL_GOAL)
@@ -612,14 +713,14 @@ def _execute_worker(raw_cmds):
             # ---------------- TURNS ----------------
             if command in ("R90", "L90"):
                 print(f"Step {cmd_idx+1}: {command}")
+                udp_drain()
                 udp_send(command, want_reply=False)
                 if command == "R90":
                     heading = (heading + 90) % 360
                 else:
                     heading = (heading - 90) % 360
                 car_heading = heading
-                redraw()
-                safe_flush()
+                ui_post("redraw")
 
                 r = udp_wait_reply("TURN_DONE", timeout=TURN_REPLY_TO_S)
                 if r and "OBSTACLE" in r:
@@ -627,20 +728,32 @@ def _execute_worker(raw_cmds):
                     new_path, new_raw, new_expanded = handle_obstacle(
                         current_cell, heading)
                     if new_expanded is None:
-                        set_status("[X] No path around obstacle!", "#ff4757")
+                        ui_post("status", "[X] No path around obstacle!",
+                                "#ff4757")
                         break
                     current_path, current_raw, expanded = \
                         new_path, new_raw, new_expanded
                     path_idx = raw_idx = cmd_idx = 0
-                    set_status(f"[R] Replanned - {len(expanded)} new steps",
-                               COL_PATH)
-                    redraw()
-                    safe_flush()
+                    ui_post("status",
+                            f"[R] Replanned - {len(expanded)} new steps",
+                            COL_PATH)
+                    ui_post("redraw")
                     continue
-
-                if TURN_SETTLE_S > 0:
-                    time.sleep(TURN_SETTLE_S)
-                cmd_idx += 1
+                if r and "TURN_DONE" in r:
+                    if TURN_SETTLE_S > 0:
+                        time.sleep(TURN_SETTLE_S)
+                    cmd_idx += 1
+                else:
+                    # Timeout / ERROR / STOPPED without TURN_DONE: the turn
+                    # did not complete - heading is uncertain, so stop.
+                    if abort_flag.is_set():
+                        ui_post("status", "[STOP] Aborted", "#ff4757")
+                    else:
+                        ui_post("status",
+                                "[X] Turn failed/timeout - stopping",
+                                "#ff4757")
+                    print("Turn ended without TURN_DONE.")
+                    break
 
             # ---------------- FORWARD ----------------
             elif command == "W":
@@ -652,6 +765,7 @@ def _execute_worker(raw_cmds):
                         path_idx += 1
                     to_r, to_c = current_path[path_idx]
 
+                    udp_drain()
                     t_send = time.monotonic()
                     reply = udp_send(f"W{SPEED_LEVEL},{STRAIGHT_MS}")
 
@@ -672,15 +786,16 @@ def _execute_worker(raw_cmds):
                         new_path, new_raw, new_expanded = handle_obstacle(
                             current_cell, heading)
                         if new_expanded is None:
-                            set_status("[X] No path around obstacle!", "#ff4757")
+                            ui_post("status",
+                                    "[X] No path around obstacle!", "#ff4757")
                             break
                         current_path, current_raw, expanded = \
                             new_path, new_raw, new_expanded
                         path_idx = raw_idx = cmd_idx = 0
-                        set_status(f"[R] Replanned - {len(expanded)} new steps",
-                                   COL_PATH)
-                        redraw()
-                        safe_flush()
+                        ui_post("status",
+                                f"[R] Replanned - {len(expanded)} new steps",
+                                COL_PATH)
+                        ui_post("redraw")
                         continue
 
                     if result == "ABORT":
@@ -698,6 +813,7 @@ def _execute_worker(raw_cmds):
                         path_idx += 1
                     to_r, to_c = current_path[path_idx]
 
+                    udp_drain()
                     t_send = time.monotonic()
                     reply = udp_send(f"{command}{SPEED_LEVEL},{DIAG_MS}")
 
@@ -716,15 +832,16 @@ def _execute_worker(raw_cmds):
                         new_path, new_raw, new_expanded = handle_obstacle(
                             current_cell, heading)
                         if new_expanded is None:
-                            set_status("[X] No path around obstacle!", "#ff4757")
+                            ui_post("status",
+                                    "[X] No path around obstacle!", "#ff4757")
                             break
                         current_path, current_raw, expanded = \
                             new_path, new_raw, new_expanded
                         path_idx = raw_idx = cmd_idx = 0
-                        set_status(f"[R] Replanned - {len(expanded)} new steps",
-                                   COL_PATH)
-                        redraw()
-                        safe_flush()
+                        ui_post("status",
+                                f"[R] Replanned - {len(expanded)} new steps",
+                                COL_PATH)
+                        ui_post("redraw")
                         continue
 
                     if result == "ABORT":
@@ -738,15 +855,14 @@ def _execute_worker(raw_cmds):
 
         if not abort_flag.is_set():
             if car_pos == GOAL:
-                set_status("[OK] GOAL REACHED!", "#2ecc71")
+                ui_post("status", "[OK] GOAL REACHED!", "#2ecc71")
             else:
-                set_status("[OK] Done", "#2ecc71")
+                ui_post("status", "[OK] Done", "#2ecc71")
         else:
-            set_status("[STOP] Aborted", "#ff4757")
+            ui_post("status", "[STOP] Aborted", "#ff4757")
 
         fast_draw = False
-        redraw()
-        safe_flush()
+        ui_post("redraw")
 
     finally:
         fast_draw = False
@@ -776,7 +892,11 @@ def execute_path(event=None):
     snapshot = list(commands)
     thread = threading.Thread(target=_execute_worker,
                               args=(snapshot,), daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except Exception:
+        executing_lock.release()
+        raise
 
 
 def stop_robot(event=None):
@@ -785,8 +905,76 @@ def stop_robot(event=None):
     set_status("[STOP] STOPPED", "#ff4757")
 
 
+def strafe_demo(sign):
+    """Demo: step one cell sideways (sign<0 = left, sign>0 = right) relative to
+    the car's current heading. Sends a single A/D move and animates it."""
+    if executing_lock.locked():
+        set_status("[BUSY] Wait for the current move to finish", COL_GOAL)
+        return
+
+    # Work out the target cell on the main thread (state is stable while unlocked)
+    base = car_pos if car_pos is not None else START
+    heading = car_heading if car_pos is not None else 0
+    lateral = HEADING_TO_DELTA[(heading + (-90 if sign < 0 else 90)) % 360]
+    tr, tc = base[0] + lateral[0], base[1] + lateral[1]
+    if not (0 <= tr < ROWS and 0 <= tc < COLS):
+        set_status("[!] Grid edge - cannot strafe further", "#ff6348")
+        return
+    if is_blocked(tr, tc):
+        set_status(f"[!] Cell ({tr},{tc}) is blocked", "#ff6348")
+        return
+
+    if not executing_lock.acquire(blocking=False):   # re-check, should not fail
+        set_status("[BUSY] Wait for the current move to finish", COL_GOAL)
+        return
+    abort_flag.clear()
+    udp_drain()
+    thread = threading.Thread(target=_strafe_worker,
+                              args=(sign, tr, tc, heading, base), daemon=True)
+    try:
+        thread.start()
+    except Exception:
+        executing_lock.release()
+        raise
+
+
+def _strafe_worker(sign, to_r, to_c, heading, from_pos):
+    """Background thread: animate one strafe step; all GUI updates via ui_queue."""
+    global car_pos, car_heading, fast_draw
+    fast_draw = True
+    label = "left" if sign < 0 else "right"
+    cmd = "A" if sign < 0 else "D"
+    try:
+        car_pos, car_heading = from_pos, heading
+        ui_post("status", f">> Strafe {label}: ({from_pos[0]},{from_pos[1]})"
+                f" -> ({to_r},{to_c})", COL_GOAL)
+        ui_post("redraw")
+        udp_drain()
+        t_send = time.monotonic()
+        udp_send(f"{cmd}{SPEED_LEVEL},{STRAFE_MS}", want_reply=False)
+        deadline = t_send + STRAFE_MS / 1000.0 + GAP_AFTER_MOVE_S
+        result = animated_wait(deadline, to_r, to_c, heading)
+        if result == "OK":
+            ui_post("status", f"[OK] Strafed {label} to ({to_r},{to_c})",
+                    COL_PATH)
+        else:
+            car_pos = from_pos
+            visited.discard((to_r, to_c))
+            ui_post("status",
+                    "[STOP] Strafe aborted" if result == "ABORT"
+                    else "[!] Obstacle during strafe - reverted",
+                    "#ff4757" if result == "ABORT" else COL_NEW_OBS)
+        ui_post("redraw")
+    finally:
+        fast_draw = False
+        executing_lock.release()
+
+
 def reset_map(event=None):
     global grid, START, GOAL, path, commands, car_pos
+    if executing_lock.locked():
+        set_status("[BUSY] Robot running - reset locked", COL_GOAL)
+        return
     grid = [[0]*COLS for _ in range(ROWS)]
     START, GOAL = (0, 0), (ROWS-1, COLS-1)
     path, commands = [], []
@@ -798,6 +986,9 @@ def reset_map(event=None):
 
 def clear_path(event=None):
     global path, commands, car_pos
+    if executing_lock.locked():
+        set_status("[BUSY] Robot running - clear locked", COL_GOAL)
+        return
     path, commands = [], []
     visited.clear()
     car_pos = None
@@ -823,15 +1014,24 @@ def make_btn(label, x, cb, w=0.10, face=COL_BTN_FACE):
 
 
 buttons = [
-    make_btn("# Obstacle", 0.02, lambda e: set_mode("obstacle")),
-    make_btn("S Start",    0.13, lambda e: set_mode("start")),
-    make_btn("G Goal",     0.24, lambda e: set_mode("goal")),
-    make_btn("Find Path",  0.35, find_path, w=0.12),
-    make_btn(">> SEND",    0.48, execute_path, face="#0a7e1f"),
-    make_btn("!! STOP",    0.59, stop_robot,   face="#8e1010"),
-    make_btn("Clear",      0.70, clear_path),
-    make_btn("Reset",      0.81, reset_map),
+    make_btn("# Obstacle", 0.020, lambda e: set_mode("obstacle"), w=0.086),
+    make_btn("S Start",    0.117, lambda e: set_mode("start"),    w=0.086),
+    make_btn("G Goal",     0.213, lambda e: set_mode("goal"),     w=0.086),
+    make_btn("Find Path",  0.310, find_path, w=0.086),
+    make_btn(">> SEND",    0.406, execute_path, w=0.086, face="#0a7e1f"),
+    make_btn("!! STOP",    0.503, stop_robot,   w=0.086, face="#8e1010"),
+    make_btn("Clear",      0.600, clear_path,   w=0.086),
+    make_btn("Reset",      0.696, reset_map,    w=0.086),
+    make_btn("◄ STRAFE L", 0.793, lambda e: strafe_demo(-1),
+             w=0.086, face="#5b3a9e"),
+    make_btn("STRAFE R ►", 0.889, lambda e: strafe_demo(1),
+             w=0.086, face="#5b3a9e"),
 ]
+
+# Drain worker -> GUI events on the main thread while the figure is shown.
+ui_timer = fig.canvas.new_timer(interval=50)
+ui_timer.add_callback(ui_process_events)
+ui_timer.start()
 
 fig.canvas.mpl_connect("button_press_event", on_click)
 redraw()
